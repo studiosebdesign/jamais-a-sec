@@ -235,3 +235,10 @@ table.horaires tr.auj { font-weight:800; }
 .choix.destinations { margin-top: 10px; }
 .choix.destinations button { height: 44px; font-size: 17px; background: transparent; }
 .choix.destinations button[aria-pressed="true"] { background: var(--n); color: var(--j); }
+
+/* « Sur ma route » : départ ⇄ arrivée, deux cases de même taille */
+.de-a { display: grid; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr); gap: 8px; align-items: stretch; }
+.de-a button[data-choisir] { min-width: 0; height: 58px; border: 3px solid var(--n); background: transparent; border-radius: 10px; padding: 4px 10px; text-align: left; color: var(--n); display: flex; flex-direction: column; justify-content: center; }
+.de-a small { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; opacity: .75; }
+.de-a b { font: 700 18px 'Barlow Condensed', sans-serif; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.de-a .inverser { border: none; background: var(--n); color: var(--j); border-radius: 10px; font-size: 20px; font-weight: 700; }

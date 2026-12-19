@@ -23,7 +23,7 @@ const SILHOUETTES = [
 ];
 
 // =================== PRÉFÉRENCES (gardées dans le téléphone) ===================
-const DEFAUT = { accueilFait: false, carbu: 'gazole', res: 50, niv: 0.25, conso: 6.0, rayon: 15, habId: null, trajet: null, mode: 'autour', position: null, lieux: { maison: null, ecole: null, travail: null } };
+const DEFAUT = { accueilFait: false, carbu: 'gazole', res: 50, niv: 0.25, conso: 6.0, rayon: 15, habId: null, trajet: null, depart: null, mode: 'autour', position: null, lieux: { maison: null, ecole: null, travail: null } };
 let P = { ...DEFAUT };
 try { P = { ...DEFAUT, ...JSON.parse(localStorage.getItem('jas-prefs') || '{}') }; } catch (e) {}
 // Mes lieux : Maison, École, Travail (ancien « trajet régulier » repris automatiquement)
@@ -33,6 +33,8 @@ if (P.trajet && !P.trajet.cle) {
   const cle = P.trajet.nom === 'École' ? 'ecole' : P.trajet.nom === 'Travail' ? 'travail' : null;
   if (cle && !P.lieux[cle]) { P.lieux[cle] = { label: P.trajet.label, ville: P.trajet.ville, lat: P.trajet.lat, lng: P.trajet.lng }; P.trajet.cle = cle; }
 }
+/** Point de départ du calcul : en « Sur ma route », le départ choisi (sinon ma position). */
+function depart() { return P.mode === 'trajet' && P.trajet && P.depart ? P.depart : P.position; }
 function sauver() { try { localStorage.setItem('jas-prefs', JSON.stringify(P)); } catch (e) {} }
 
 // État de la session
@@ -181,8 +183,9 @@ async function chargerDonnees() {
   rafraichir();
   try {
     S.index = await lireJSON(DONNEES + '/index.json');
-    const pts = [P.position];
-    if (P.trajet) pts.push(P.trajet, { lat: (P.position.lat + P.trajet.lat) / 2, lng: (P.position.lng + P.trajet.lng) / 2 });
+    const A = depart();
+    const pts = [P.position, A];
+    if (P.trajet) pts.push(P.trajet, { lat: (A.lat + P.trajet.lat) / 2, lng: (A.lng + P.trajet.lng) / 2 });
     const rayon = Math.max(P.rayon, 10);
     const deps = new Set();
     for (const p of pts) departementsUtiles(S.index, p.lat, p.lng, rayon).forEach(d => deps.add(d));
@@ -207,15 +210,17 @@ async function chargerDonnees() {
 function calculer(carbu = P.carbu) {
   if (!P.position || !S.stations.length) return null;
   const dest = P.mode === 'trajet' && P.trajet ? { lat: P.trajet.lat, lng: P.trajet.lng } : null;
+  const A = depart();
   return analyser({
-    stations: S.stations, lat: P.position.lat, lng: P.position.lng, carburant: carbu, rayonKm: P.rayon,
+    stations: S.stations, lat: A.lat, lng: A.lng, carburant: carbu, rayonKm: P.rayon,
     volume: volume(), conso: P.conso, habituelleId: P.habId, destination: dest, maintenant: Date.now()
   });
 }
 const recent = x => x.ageHeures <= PRIX_RECENT_H;
+const procheDe = () => (P.mode === 'trajet' && P.trajet && P.depart ? 'la plus proche du départ' : 'la plus proche de vous');
 function libRef(R) {
   if (R.reference?.type === 'habituelle') return 'votre station habituelle';
-  return 'la station la plus proche de vous';
+  return 'la station ' + procheDe();
 }
 function departementUtilisateur() {
   let best = null, bd = 1e9;
@@ -265,8 +270,11 @@ function htmlEntete(R) {
       <button data-mode="autour" aria-pressed="${P.mode !== 'trajet' || !t}">Autour de moi</button>
       <button ${t ? 'data-mode="trajet"' : 'data-ajout-trajet'} aria-pressed="${P.mode === 'trajet' && !!t}">Sur ma route</button>
     </div>
-    ${P.mode === 'trajet' && t ? `<div class="choix destinations" role="group" aria-label="Où allez-vous ?">${LIEUX.map(l => `<button data-dest="${l.cle}" aria-pressed="${t.cle === l.cle}">${P.lieux[l.cle] ? l.nom : '+ ' + l.nom}</button>`).join('')}</div>` : ''}
-    <button class="lien" data-position style="padding:0;font-size:14px;text-decoration:none;text-align:left">${P.position ? `Depuis : <b>${esc(P.position.label)}</b>${P.mode === 'trajet' && t ? ` → <b>${esc(t.nom)} · ${esc(t.ville || t.label)}</b>` : ''} · <u>${P.position.source === 'gps' && Date.now() - (P.position.quand || 0) > 20 * 60000 ? 'actualiser' : 'changer'}</u>` : '<u>Choisir une position</u>'}</button>`;
+    ${P.mode === 'trajet' && t ? `<div class="de-a">
+      <button data-choisir="depart"><small>Départ</small><b>${esc(P.depart ? nomPoint(P.depart) : 'Ma position')}</b></button>
+      <button class="inverser" data-inverser aria-label="Inverser départ et arrivée">⇄</button>
+      <button data-choisir="arrivee"><small>Arrivée</small><b>${esc(nomPoint(t))}</b></button></div>` : `
+    <button class="lien" data-position style="padding:0;font-size:14px;text-decoration:none;text-align:left">${P.position ? `Depuis : <b>${esc(P.position.label)}</b> · <u>${P.position.source === 'gps' && Date.now() - (P.position.quand || 0) > 20 * 60000 ? 'actualiser' : 'changer'}</u>` : '<u>Choisir une position</u>'}</button>`}`;
 }
 function htmlTendance() {
   const dep = departementUtilisateur();
@@ -336,7 +344,7 @@ function rendreVerdict() {
   h += `<div class="trio"><div><b>${p3(cible.prix)}</b><small>€ / litre</small></div><div><b>${dTxt}</b><small>${dLeg}</small></div>
       <div class="${age <= 180 ? 'maj-frais' : ''}"><b>${ageCourt(age)}</b><small>depuis la MAJ</small></div></div></div>
   <div class="corps">
-    <div><div class="station-titre">${esc(nomStation(cible.station))}</div>${(o => o.etat !== 'inconnu' ? `<div class="ouverture petit ${o.etat}"><span class="pastille"></span><span>${esc(o.court || o.texte)}</span></div>` : '')(ouverture(cible.station))}<div class="gris">${trajet ? 'Sur votre trajet' : km(cible.distanceKm)} · ${cible === ref ? libRef(R).replace('la station', 'station').replace('votre station', 'votre station') : 'contre ' + p3(ref.prix) + ' € chez ' + esc(nomStation(ref.station)) + ', ' + (R.reference.type === 'habituelle' ? 'votre habituelle' : 'la plus proche de vous')}</div></div>
+    <div><div class="station-titre">${esc(nomStation(cible.station))}</div>${(o => o.etat !== 'inconnu' ? `<div class="ouverture petit ${o.etat}"><span class="pastille"></span><span>${esc(o.court || o.texte)}</span></div>` : '')(ouverture(cible.station))}<div class="gris">${trajet ? 'Sur votre trajet' : km(cible.distanceKm)} · ${cible === ref ? libRef(R).replace('la station', 'station').replace('votre station', 'votre station') : 'contre ' + p3(ref.prix) + ' € chez ' + esc(nomStation(ref.station)) + ', ' + (R.reference.type === 'habituelle' ? 'votre habituelle' : procheDe())}</div></div>
     <div class="actions"><button class="btn-noir" data-yaller="${esc(cible.station.id)}">${IC_GO}Y aller</button><button class="btn-blanc" data-partage="${esc(cible.station.id)}" aria-label="Alerter un proche">${IC_PARTAGE}</button></div>
     ${htmlConseilE10(cible)}
     <div class="simu"><div class="l"><label for="vol">Volume à remplir</label><output id="o-vol">${litres(volume())}</output></div>
@@ -372,9 +380,13 @@ function rendreVerdict() {
 function brancherVerdict(el, R) {
   el.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => { P.mode = b.dataset.mode; sauver(); chargerDonnees(); }));
   el.querySelectorAll('[data-ajout-trajet]').forEach(b => b.addEventListener('click', ouvrirTrajet));
-  el.querySelectorAll('[data-dest]').forEach(b => b.addEventListener('click', () => {
-    const cle = b.dataset.dest;
-    if (P.lieux[cle]) allerVers(cle); else ouvrirLieu(cle, true);
+  el.querySelectorAll('[data-choisir]').forEach(b => b.addEventListener('click', () => ouvrirPoint(b.dataset.choisir)));
+  el.querySelectorAll('[data-inverser]').forEach(b => b.addEventListener('click', () => {
+    const ancienDepart = P.depart || (P.position ? { nom: 'Ma position', label: P.position.label, ville: P.position.label, lat: P.position.lat, lng: P.position.lng, gps: true } : null);
+    if (!ancienDepart) return;
+    const arrivee = P.trajet;
+    P.trajet = ancienDepart.gps ? { ...ancienDepart, nom: 'Ma position' } : ancienDepart;
+    P.depart = arrivee; sauver(); chargerDonnees();
   }));
   el.querySelectorAll('[data-position]').forEach(b => b.addEventListener('click', ouvrirPosition));
   el.querySelectorAll('[data-recharger]').forEach(b => b.addEventListener('click', chargerDonnees));
@@ -505,24 +517,42 @@ function ouvrirPosition() {
   c.querySelector('[data-gps]').addEventListener('click', () => utiliserGPS(fermerFeuille));
   brancherRecherche(c, x => { P.position = { lat: x.lat, lng: x.lng, label: x.ville || x.label, source: 'manuel', quand: Date.now() }; sauver(); fermerFeuille(); chargerDonnees(); });
 }
-/** Choisit un de mes lieux comme destination de « Sur ma route ». */
-function allerVers(cle) {
+const nomPoint = x => x.cle ? (LIEUX.find(l => l.cle === x.cle)?.nom || x.nom) : (x.nom && x.nom !== 'Adresse' ? x.nom : (x.ville || x.label));
+/** Choisit un de mes lieux comme arrivée (ou départ) de « Sur ma route ». */
+function allerVers(cle, role = 'arrivee') {
   const l = P.lieux[cle]; if (!l) return;
   const nom = LIEUX.find(x => x.cle === cle).nom;
-  if (P.position && distanceKm(P.position.lat, P.position.lng, l.lat, l.lng) < 1) toast('Vous êtes déjà à « ' + nom + ' » : choisissez une autre destination.');
-  P.trajet = { cle, nom, label: l.label, ville: l.ville, lat: l.lat, lng: l.lng }; P.mode = 'trajet'; sauver(); chargerDonnees();
+  choisirPoint(role, { cle, nom, label: l.label, ville: l.ville, lat: l.lat, lng: l.lng });
 }
-/** Feuille « Où allez-vous ? » : mes trois lieux. */
-function ouvrirTrajet() {
-  const c = ouvrirFeuille('Où allez-vous ?', `
-    <span class="gris" style="font-size:14px">Les stations sur votre route ne coûtent presque aucun détour : c'est là que sont les meilleurs gains.</span>
-    <div class="liste">${LIEUX.map(l => { const x = P.lieux[l.cle]; return `<button class="ligne-st" data-l="${l.cle}" style="border:3px solid var(--n)"><div style="min-width:0"><div class="nom">${l.nom}</div><div class="meta">${x ? esc(x.label) : 'Pas encore indiqué'}</div></div><div class="val" style="font-size:16px">${x ? 'Y ALLER' : 'INDIQUER'}</div></button>`; }).join('')}</div>
-    <span class="gris" style="font-size:13px">Pour modifier un lieu : Mon véhicule › Mes lieux.</span>`);
+function choisirPoint(role, pt) {
+  if (role === 'depart') P.depart = pt; else P.trajet = pt;
+  P.mode = 'trajet';
+  const A = depart();
+  if (A && P.trajet && distanceKm(A.lat, A.lng, P.trajet.lat, P.trajet.lng) < 1) toast('Le départ et l\'arrivée sont au même endroit : changez l\'un des deux.');
+  sauver(); chargerDonnees();
+}
+/** Feuille de choix du départ ou de l'arrivée : ma position, mes lieux, ou une autre adresse. */
+function ouvrirPoint(role) {
+  const estDepart = role === 'depart';
+  const actuel = estDepart ? P.depart : P.trajet;
+  const c = ouvrirFeuille(estDepart ? 'Départ' : 'Arrivée', `
+    ${!P.trajet && !estDepart ? '<span class="gris" style="font-size:14px">Les stations sur votre route ne coûtent presque aucun détour : c\'est là que sont les meilleurs gains.</span>' : ''}
+    <div class="liste">
+      ${estDepart ? `<button class="ligne-st${!P.depart ? ' frais' : ''}" data-ici style="border:3px solid var(--n)"><div style="min-width:0"><div class="nom">Ma position</div><div class="meta">${P.position ? esc(P.position.label) : 'À choisir'}</div></div><div class="val" style="font-size:16px">${!P.depart ? 'CHOISI' : 'CHOISIR'}</div></button>` : ''}
+      ${LIEUX.map(l => { const x = P.lieux[l.cle], ok = actuel?.cle === l.cle; return `<button class="ligne-st${ok ? ' frais' : ''}" data-l="${l.cle}" style="border:3px solid var(--n)"><div style="min-width:0"><div class="nom">${l.nom}</div><div class="meta">${x ? esc(x.label) : 'Pas encore indiqué'}</div></div><div class="val" style="font-size:16px">${ok ? 'CHOISI' : x ? 'CHOISIR' : 'INDIQUER'}</div></button>`; }).join('')}
+    </div>
+    <div class="champ"><label class="lab" for="q-pt">Ou une autre adresse</label><input id="q-pt" class="recherche" type="search" autocomplete="off" placeholder="Adresse ou ville (ex. Corbeil-Essonnes)"></div>
+    <div class="liste" data-resultats></div>
+    ${!estDepart && P.trajet ? '<button class="btn-blanc" data-arret style="font-size:18px">Arrêter « Sur ma route »</button>' : ''}`);
+  c.querySelector('[data-ici]')?.addEventListener('click', () => { P.depart = null; sauver(); fermerFeuille(); chargerDonnees(); });
   c.querySelectorAll('[data-l]').forEach(b => b.addEventListener('click', () => {
     const cle = b.dataset.l;
-    if (P.lieux[cle]) { fermerFeuille(); allerVers(cle); } else ouvrirLieu(cle, true);
+    if (P.lieux[cle]) { fermerFeuille(); allerVers(cle, role); } else ouvrirLieu(cle, role);
   }));
+  brancherRecherche(c, x => { fermerFeuille(); choisirPoint(role, { nom: 'Adresse', label: x.label, ville: x.ville, lat: x.lat, lng: x.lng }); });
+  c.querySelector('[data-arret]')?.addEventListener('click', () => { P.mode = 'autour'; sauver(); fermerFeuille(); chargerDonnees(); });
 }
+function ouvrirTrajet() { ouvrirPoint('arrivee'); }
 /** Feuille pour indiquer (ou supprimer) l'adresse d'un lieu. Si « ensuite », on y va directement après. */
 function ouvrirLieu(cle, ensuite = false) {
   const l = LIEUX.find(x => x.cle === cle), actuel = P.lieux[cle];
@@ -535,11 +565,14 @@ function ouvrirLieu(cle, ensuite = false) {
     P.lieux[cle] = { label: x.label, ville: x.ville, lat: x.lat, lng: x.lng };
     if (P.trajet?.cle === cle) P.trajet = { ...P.trajet, label: x.label, ville: x.ville, lat: x.lat, lng: x.lng };
     sauver(); fermerFeuille(); toast('« ' + l.nom + ' » enregistré.');
-    if (ensuite) allerVers(cle); else if (P.trajet?.cle === cle) chargerDonnees(); else rafraichir();
+    if (ensuite) allerVers(cle, ensuite === 'depart' ? 'depart' : 'arrivee');
+    else if (P.trajet?.cle === cle || P.depart?.cle === cle) { if (P.depart?.cle === cle) P.depart = { ...P.depart, label: x.label, ville: x.ville, lat: x.lat, lng: x.lng }; sauver(); chargerDonnees(); }
+    else rafraichir();
   });
   c.querySelector('[data-suppr]')?.addEventListener('click', () => {
     P.lieux[cle] = null;
     if (P.trajet?.cle === cle) { P.trajet = null; P.mode = 'autour'; }
+    if (P.depart?.cle === cle) P.depart = null;
     sauver(); fermerFeuille(); rafraichir(); if (P.mode === 'autour') chargerDonnees();
   });
 }
@@ -711,7 +744,7 @@ const radar = {
     if (!this.module) {
       try {
         const m = await import('./carte.js');
-        this.module = await m.creerRadar({ app: { P, S, calculer, ouvrirStation, toast, nomCarbu } });
+        this.module = await m.creerRadar({ app: { P, S, calculer, ouvrirStation, toast, nomCarbu, depart } });
       } catch (e) {
         console.warn(e);
         document.getElementById('rinfo').innerHTML = '<span>La carte ne peut pas s\'afficher sur ce téléphone.</span>';

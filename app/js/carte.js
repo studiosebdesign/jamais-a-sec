@@ -232,7 +232,7 @@ export async function creerRadar({ app }) {
       if (posAffichee !== cle) { posAffichee = cle; map.jumpTo({ center: [P.position.lng, P.position.lat] }); }
       map.getSource('rayon').setData(P.mode === 'trajet' && P.trajet ? vide : cercleGeo(P.position.lat, P.position.lng, P.rayon));
       map.getSource('trajet').setData(P.mode === 'trajet' && P.trajet
-        ? { type: 'Feature', geometry: { type: 'LineString', coordinates: [[P.position.lng, P.position.lat], [P.trajet.lng, P.trajet.lat]] }, properties: {} } : vide);
+        ? { type: 'Feature', geometry: { type: 'LineString', coordinates: [[app.depart().lng, app.depart().lat], [P.trajet.lng, P.trajet.lat]] }, properties: {} } : vide);
     }
     // Stations : état au moment rejoué
     let nok = 0, nko = 0;
