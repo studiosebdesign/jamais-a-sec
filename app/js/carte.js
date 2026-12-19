@@ -14,7 +14,7 @@ const COULEURS = {
   cher: '#FF8C2B',    // plus cher : orange signalisation
   rupture: '#5A2A44'  // en rupture (bordure rose)
 };
-const ZOOM_PRIX = 11.5;
+const ZOOM_PRIX = 10.8; // les prix s'affichent dès l'ouverture du Radar (zoom de départ 11,8)
 // Prix anciens : plus le prix est vieux, plus la station est transparente (net jusqu'à 48 h, très pâle après 7 jours)
 const opaciteAge = minutes => minutes <= 48 * 60 ? 1 : Math.max(0.35, 1 - 0.65 * (minutes - 48 * 60) / (5 * 24 * 60));
 // Étiquettes des stations, toutes de la même taille (prix ou « RUPTURE »), en police condensée de l'app
@@ -138,7 +138,7 @@ export async function creerRadar({ app }) {
 
   const centre = P.position ? [P.position.lng, P.position.lat] : [2.35, 48.85];
   const map = new maplibregl.Map({
-    container: conteneur, style: STYLE, center: centre, zoom: 11, minZoom: 5, maxZoom: 17,
+    container: conteneur, style: STYLE, center: centre, zoom: 11.8, minZoom: 5, maxZoom: 17,
     dragRotate: false, pitchWithRotate: false, touchPitch: false, attributionControl: { compact: true }
   });
   map.touchZoomRotate.disableRotation();
