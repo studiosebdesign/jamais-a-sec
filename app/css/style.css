@@ -67,7 +67,7 @@
   .radar-tete { position: absolute; top: 0; left: 0; right: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; pointer-events: none; }
   .radar-tete h1 { margin: 0; font: 800 24px 'Barlow Condensed', sans-serif; text-transform: uppercase; color: var(--j); text-shadow: 0 0 6px #000; }
   .radar-tete button { pointer-events: auto; }
-  .legende { position: absolute; left: 12px; bottom: 12px; z-index: 2; display: flex; gap: 12px; font-size: 12px; font-weight: 600; background: rgba(10,10,10,.85); padding: 7px 11px; border-radius: 8px; pointer-events: none; }
+  .legende { position: absolute; left: 12px; right: 56px; bottom: 12px; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; font-weight: 600; background: rgba(10,10,10,.85); padding: 7px 11px; border-radius: 8px; pointer-events: none; }
   .legende span { display: flex; align-items: center; gap: 6px; }
   .legende em { width: 10px; height: 10px; border-radius: 5px; display: inline-block; }
   #radar-bas { flex: none; background: var(--j); color: var(--n); padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 8px; }
@@ -230,3 +230,8 @@ table.horaires tr.auj { font-weight:800; }
 .tag-ferme { display:inline-block; background:var(--r); color:#fff; font-weight:700; font-size:12px; padding:1px 6px; border-radius:6px; }
 
 .lien-gmaps { display:inline-block; margin:6px 0 2px; font-weight:700; font-size:15px; color:var(--n); text-decoration:underline; text-underline-offset:3px; }
+
+/* Destinations de « Sur ma route » : Maison / École / Travail, trois boutons de même taille */
+.choix.destinations { margin-top: 10px; }
+.choix.destinations button { height: 44px; font-size: 17px; background: transparent; }
+.choix.destinations button[aria-pressed="true"] { background: var(--n); color: var(--j); }

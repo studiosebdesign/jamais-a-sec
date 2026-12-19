@@ -23,9 +23,16 @@ const SILHOUETTES = [
 ];
 
 // =================== PRÉFÉRENCES (gardées dans le téléphone) ===================
-const DEFAUT = { accueilFait: false, carbu: 'gazole', res: 50, niv: 0.25, conso: 6.0, rayon: 15, habId: null, trajet: null, mode: 'autour', position: null };
+const DEFAUT = { accueilFait: false, carbu: 'gazole', res: 50, niv: 0.25, conso: 6.0, rayon: 15, habId: null, trajet: null, mode: 'autour', position: null, lieux: { maison: null, ecole: null, travail: null } };
 let P = { ...DEFAUT };
 try { P = { ...DEFAUT, ...JSON.parse(localStorage.getItem('jas-prefs') || '{}') }; } catch (e) {}
+// Mes lieux : Maison, École, Travail (ancien « trajet régulier » repris automatiquement)
+const LIEUX = [{ cle: 'maison', nom: 'Maison' }, { cle: 'ecole', nom: 'École' }, { cle: 'travail', nom: 'Travail' }];
+P.lieux = { maison: null, ecole: null, travail: null, ...(P.lieux || {}) };
+if (P.trajet && !P.trajet.cle) {
+  const cle = P.trajet.nom === 'École' ? 'ecole' : P.trajet.nom === 'Travail' ? 'travail' : null;
+  if (cle && !P.lieux[cle]) { P.lieux[cle] = { label: P.trajet.label, ville: P.trajet.ville, lat: P.trajet.lat, lng: P.trajet.lng }; P.trajet.cle = cle; }
+}
 function sauver() { try { localStorage.setItem('jas-prefs', JSON.stringify(P)); } catch (e) {} }
 
 // État de la session
@@ -256,8 +263,9 @@ function htmlEntete(R) {
   return `<div class="barre"><div class="logo">${IC_VOYANT}Jamais à sec</div><button class="puce" data-carbu style="white-space:nowrap">${nomCarbu()}</button></div>
     <div class="modes" role="group" aria-label="Où chercher">
       <button data-mode="autour" aria-pressed="${P.mode !== 'trajet' || !t}">Autour de moi</button>
-      ${t ? `<button data-mode="trajet" aria-pressed="${P.mode === 'trajet'}">Sur ma route</button>` : '<button data-ajout-trajet aria-pressed="false">+ Mon trajet</button>'}
+      <button ${t ? 'data-mode="trajet"' : 'data-ajout-trajet'} aria-pressed="${P.mode === 'trajet' && !!t}">Sur ma route</button>
     </div>
+    ${P.mode === 'trajet' && t ? `<div class="choix destinations" role="group" aria-label="Où allez-vous ?">${LIEUX.map(l => `<button data-dest="${l.cle}" aria-pressed="${t.cle === l.cle}">${P.lieux[l.cle] ? l.nom : '+ ' + l.nom}</button>`).join('')}</div>` : ''}
     <button class="lien" data-position style="padding:0;font-size:14px;text-decoration:none;text-align:left">${P.position ? `Depuis : <b>${esc(P.position.label)}</b>${P.mode === 'trajet' && t ? ` → <b>${esc(t.nom)} · ${esc(t.ville || t.label)}</b>` : ''} · <u>${P.position.source === 'gps' && Date.now() - (P.position.quand || 0) > 20 * 60000 ? 'actualiser' : 'changer'}</u>` : '<u>Choisir une position</u>'}</button>`;
 }
 function htmlTendance() {
@@ -364,6 +372,10 @@ function rendreVerdict() {
 function brancherVerdict(el, R) {
   el.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => { P.mode = b.dataset.mode; sauver(); chargerDonnees(); }));
   el.querySelectorAll('[data-ajout-trajet]').forEach(b => b.addEventListener('click', ouvrirTrajet));
+  el.querySelectorAll('[data-dest]').forEach(b => b.addEventListener('click', () => {
+    const cle = b.dataset.dest;
+    if (P.lieux[cle]) allerVers(cle); else ouvrirLieu(cle, true);
+  }));
   el.querySelectorAll('[data-position]').forEach(b => b.addEventListener('click', ouvrirPosition));
   el.querySelectorAll('[data-recharger]').forEach(b => b.addEventListener('click', chargerDonnees));
   el.querySelectorAll('[data-station]').forEach(b => b.addEventListener('click', () => ouvrirStation(b.dataset.station)));
@@ -493,26 +505,43 @@ function ouvrirPosition() {
   c.querySelector('[data-gps]').addEventListener('click', () => utiliserGPS(fermerFeuille));
   brancherRecherche(c, x => { P.position = { lat: x.lat, lng: x.lng, label: x.ville || x.label, source: 'manuel', quand: Date.now() }; sauver(); fermerFeuille(); chargerDonnees(); });
 }
+/** Choisit un de mes lieux comme destination de « Sur ma route ». */
+function allerVers(cle) {
+  const l = P.lieux[cle]; if (!l) return;
+  const nom = LIEUX.find(x => x.cle === cle).nom;
+  if (P.position && distanceKm(P.position.lat, P.position.lng, l.lat, l.lng) < 1) toast('Vous êtes déjà à « ' + nom + ' » : choisissez une autre destination.');
+  P.trajet = { cle, nom, label: l.label, ville: l.ville, lat: l.lat, lng: l.lng }; P.mode = 'trajet'; sauver(); chargerDonnees();
+}
+/** Feuille « Où allez-vous ? » : mes trois lieux. */
 function ouvrirTrajet() {
-  const noms = ['Travail', 'École', 'Courses'];
-  const nom = P.trajet?.nom || 'Travail';
-  const c = ouvrirFeuille('Mon trajet régulier', `
-    <span class="gris" style="font-size:14px">Les stations sur ce trajet ne coûtent presque aucun détour : c'est là que sont les meilleurs gains.</span>
-    <div class="champ"><span class="lab">C'est pour aller…</span><div class="choix" data-noms>${noms.map(n => `<button aria-pressed="${n === nom}" data-n="${n}">${n}</button>`).join('')}</div></div>
-    <div class="champ"><label class="lab" for="q-tr">Destination</label><input id="q-tr" class="recherche" type="search" autocomplete="off" placeholder="Adresse ou ville (ex. Corbeil-Essonnes)"></div>
-    ${P.trajet ? `<div class="gris">Actuellement : <b>${esc(P.trajet.label)}</b></div>` : ''}
-    <div class="liste" data-resultats></div>
-    ${P.trajet ? '<button class="btn-blanc" data-suppr style="font-size:18px">Supprimer ce trajet</button>' : ''}`);
-  let choixNom = nom;
-  c.querySelectorAll('[data-n]').forEach(b => b.addEventListener('click', () => {
-    choixNom = b.dataset.n; c.querySelectorAll('[data-n]').forEach(x => x.setAttribute('aria-pressed', x === b));
-    if (P.trajet) { P.trajet.nom = choixNom; sauver(); rafraichir(); }
+  const c = ouvrirFeuille('Où allez-vous ?', `
+    <span class="gris" style="font-size:14px">Les stations sur votre route ne coûtent presque aucun détour : c'est là que sont les meilleurs gains.</span>
+    <div class="liste">${LIEUX.map(l => { const x = P.lieux[l.cle]; return `<button class="ligne-st" data-l="${l.cle}" style="border:3px solid var(--n)"><div style="min-width:0"><div class="nom">${l.nom}</div><div class="meta">${x ? esc(x.label) : 'Pas encore indiqué'}</div></div><div class="val" style="font-size:16px">${x ? 'Y ALLER' : 'INDIQUER'}</div></button>`; }).join('')}</div>
+    <span class="gris" style="font-size:13px">Pour modifier un lieu : Mon véhicule › Mes lieux.</span>`);
+  c.querySelectorAll('[data-l]').forEach(b => b.addEventListener('click', () => {
+    const cle = b.dataset.l;
+    if (P.lieux[cle]) { fermerFeuille(); allerVers(cle); } else ouvrirLieu(cle, true);
   }));
+}
+/** Feuille pour indiquer (ou supprimer) l'adresse d'un lieu. Si « ensuite », on y va directement après. */
+function ouvrirLieu(cle, ensuite = false) {
+  const l = LIEUX.find(x => x.cle === cle), actuel = P.lieux[cle];
+  const c = ouvrirFeuille(l.nom, `
+    <div class="champ"><label class="lab" for="q-lieu">Adresse de « ${l.nom} »</label><input id="q-lieu" class="recherche" type="search" autocomplete="off" placeholder="Adresse ou ville (ex. 12 rue de la Gare, Mennecy)"></div>
+    ${actuel ? `<div class="gris">Actuellement : <b>${esc(actuel.label)}</b></div>` : ''}
+    <div class="liste" data-resultats></div>
+    ${actuel ? '<button class="btn-blanc" data-suppr style="font-size:18px">Supprimer ce lieu</button>' : ''}`);
   brancherRecherche(c, x => {
-    P.trajet = { nom: choixNom, label: x.label, ville: x.ville, lat: x.lat, lng: x.lng }; P.mode = 'trajet'; sauver();
-    fermerFeuille(); toast('Trajet enregistré : le Verdict montre les stations sur votre route.'); chargerDonnees();
+    P.lieux[cle] = { label: x.label, ville: x.ville, lat: x.lat, lng: x.lng };
+    if (P.trajet?.cle === cle) P.trajet = { ...P.trajet, label: x.label, ville: x.ville, lat: x.lat, lng: x.lng };
+    sauver(); fermerFeuille(); toast('« ' + l.nom + ' » enregistré.');
+    if (ensuite) allerVers(cle); else if (P.trajet?.cle === cle) chargerDonnees(); else rafraichir();
   });
-  c.querySelector('[data-suppr]')?.addEventListener('click', () => { P.trajet = null; P.mode = 'autour'; sauver(); fermerFeuille(); rafraichir(); });
+  c.querySelector('[data-suppr]')?.addEventListener('click', () => {
+    P.lieux[cle] = null;
+    if (P.trajet?.cle === cle) { P.trajet = null; P.mode = 'autour'; }
+    sauver(); fermerFeuille(); rafraichir(); if (P.mode === 'autour') chargerDonnees();
+  });
 }
 
 // =================== MON VÉHICULE ===================
@@ -539,7 +568,7 @@ function rendreVehicule() {
   const el = document.getElementById('ecran-vehicule');
   const y = el.scrollTop;
   const hab = P.habId ? station(P.habId) : null;
-  const ligne = (id, nom, meta) => `<button class="ligne-st" id="${id}" style="border:3px solid var(--n)"><div style="min-width:0"><div class="nom">${nom}</div><div class="meta">${meta}</div></div><div class="val" style="font-size:17px;text-transform:uppercase">Changer</div></button>`;
+  const ligne = (id, nom, meta, action = 'Changer') => `<button class="ligne-st" id="${id}" style="border:3px solid var(--n)"><div style="min-width:0"><div class="nom">${nom}</div><div class="meta">${meta}</div></div><div class="val" style="font-size:17px;text-transform:uppercase">${action}</div></button>`;
   el.innerHTML = `<div class="page">
     <h1>Mon véhicule</h1>
     <div class="champ"><span class="lab">Carburant</span>${choixHTML('v-carbu', CARBUS.map(c => ({ n: c.n, v: c.id })), P.carbu)}</div>
@@ -550,7 +579,8 @@ function rendreVehicule() {
     <div class="champ"><span class="lab">Ma position</span>${ligne('v-pos', P.position ? esc(P.position.label) : 'Aucune', P.position ? (P.position.source === 'gps' ? 'Position GPS du téléphone' : 'Choisie à la main') : 'À choisir')}</div>
     <div class="champ"><span class="lab">Ma station habituelle</span>${ligne('v-hab', hab ? esc(nomStation(hab)) : 'La plus proche (auto)', hab ? 'Choisie par vous' : 'Change selon votre position')}
       <span class="gris" style="font-size:13px">C'est le prix auquel vous comparez : le gain affiché est ce que vous économisez par rapport à elle.</span></div>
-    <div class="champ"><span class="lab">Mon trajet régulier</span>${ligne('v-trajet', P.trajet ? esc(P.trajet.nom + ' · ' + (P.trajet.ville || P.trajet.label)) : 'Aucun trajet', P.trajet ? esc(P.trajet.label) : 'Ajoutez votre trajet domicile → travail')}</div>
+    <div class="champ"><span class="lab">Mes lieux</span>${LIEUX.map(l => ligne('v-lieu-' + l.cle, l.nom, P.lieux[l.cle] ? esc(P.lieux[l.cle].label) : 'Pas encore indiqué', P.lieux[l.cle] ? 'Changer' : 'Indiquer')).join('')}
+      <span class="gris" style="font-size:13px">Dans « Sur ma route », choisissez où vous allez : les stations sont cherchées sur ce trajet.</span></div>
     ${S.installer ? '<button class="btn-noir" id="v-installer">Installer l\'app sur ce téléphone</button>' : ''}
     <button class="lien" id="revoir">Revoir l'écran d'accueil</button>
     <button class="btn-blanc" id="v-soutien" style="font-size:19px">Soutenir Jamais à sec</button>
@@ -562,7 +592,7 @@ function rendreVehicule() {
   brancherChoix('v-rayon', RAYONS.map(r => ({ v: r })), v => { P.rayon = v; sauver(); chargerDonnees(); });
   brancherReservoir('v');
   document.getElementById('v-pos').addEventListener('click', ouvrirPosition);
-  document.getElementById('v-trajet').addEventListener('click', ouvrirTrajet);
+  LIEUX.forEach(l => document.getElementById('v-lieu-' + l.cle).addEventListener('click', () => ouvrirLieu(l.cle)));
   document.getElementById('v-hab').addEventListener('click', ouvrirHabituelle);
   document.getElementById('revoir').addEventListener('click', () => ouvrirAccueil(0));
   document.getElementById('v-soutien').addEventListener('click', () => toast('Bientôt : un petit don ou une courte vidéo pour soutenir le projet. Merci !'));

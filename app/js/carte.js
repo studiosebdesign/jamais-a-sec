@@ -7,6 +7,36 @@ import * as THREE from 'three';
 const STYLE = 'https://tiles.openfreemap.org/styles/positron';
 const FOYERS_MAX = 32;
 const FENETRE_MIN = 48 * 60; // rejouer les 48 dernières heures
+// Couleurs des stations, accordées au jaune « panneau routier » de l'app
+const COULEURS = {
+  eco: '#9BE15D',     // moins cher que les stations autour : vert tilleul
+  moyen: '#FFCC00',   // dans la moyenne : le jaune de l'app
+  cher: '#FF8C2B',    // plus cher : orange signalisation
+  rupture: '#5A2A44'  // en rupture (bordure rose)
+};
+const ZOOM_PRIX = 11.5;
+// Prix anciens : plus le prix est vieux, plus la station est transparente (net jusqu'à 48 h, très pâle après 7 jours)
+const opaciteAge = minutes => minutes <= 48 * 60 ? 1 : Math.max(0.35, 1 - 0.65 * (minutes - 48 * 60) / (5 * 24 * 60));
+// Étiquettes des stations, toutes de la même taille (prix ou « RUPTURE »), en police condensée de l'app
+const ETQ_L = 56, ETQ_H = 26;
+function dessinerEtiquette(texte, cat) {
+  const r = window.devicePixelRatio > 1 ? 2 : 1, L = ETQ_L * r, H = ETQ_H * r, e = 3 * r, rad = 9 * r;
+  const c = document.createElement('canvas'); c.width = L; c.height = H;
+  const g = c.getContext('2d');
+  const arrondi = (x, y, w, h, k) => { g.beginPath(); g.moveTo(x + k, y); g.arcTo(x + w, y, x + w, y + h, k); g.arcTo(x + w, y + h, x, y + h, k); g.arcTo(x, y + h, x, y, k); g.arcTo(x, y, x + w, y, k); g.closePath(); };
+  const rupture = cat === 'rupture';
+  g.fillStyle = rupture ? '#FF3D9A' : '#111111'; arrondi(0, 0, L, H, rad); g.fill();
+  g.fillStyle = COULEURS[cat] || COULEURS.moyen; arrondi(e, e, L - 2 * e, H - 2 * e, rad - e); g.fill();
+  // Taille du texte : la plus grande (16 px max) qui tient dans l'étiquette
+  let t = 16 * r;
+  const police = () => `700 ${t}px 'Barlow Condensed', 'Arial Narrow', sans-serif`;
+  g.font = police();
+  while (g.measureText(texte).width > L - 12 * r && t > 9 * r) { t -= r; g.font = police(); }
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = rupture ? '#FF8FC4' : '#111111';
+  g.fillText(texte, L / 2, H / 2 + r);
+  return { image: g.getImageData(0, 0, L, H), options: { pixelRatio: r } };
+}
 
 // Shader de contamination (positions en km, repère local centré sur l'utilisateur)
 const BRUIT = `
@@ -88,8 +118,9 @@ function recolorer(map) {
       else if (id.includes('casing')) set(l.id, 'line-color', '#0F0F0F');
       else if (id.includes('rail')) set(l.id, 'line-color', '#333333');
       else if (id.includes('boundary') || id.includes('admin')) set(l.id, 'line-color', '#3A3A3A');
-      else if (/motorway|trunk|primary|major/.test(id)) { set(l.id, 'line-color', '#FFCC00'); set(l.id, 'line-opacity', 0.75); }
-      else if (/road|highway|street|secondary|tertiary|minor|path|bridge|tunnel/.test(id)) { set(l.id, 'line-color', '#FFCC00'); set(l.id, 'line-opacity', 0.32); }
+      // Routes en gris : le jaune est réservé aux stations
+      else if (/motorway|trunk|primary|major/.test(id)) { set(l.id, 'line-color', '#4A4A4A'); set(l.id, 'line-opacity', 1); }
+      else if (/road|highway|street|secondary|tertiary|minor|path|bridge|tunnel/.test(id)) { set(l.id, 'line-color', '#2E2E2E'); set(l.id, 'line-opacity', 1); }
     } else if (l.type === 'symbol') {
       if (id.includes('poi')) { try { map.setLayoutProperty(l.id, 'visibility', 'none'); } catch (e) {} }
       set(l.id, 'text-color', '#BDBDBD'); set(l.id, 'text-halo-color', '#000000'); set(l.id, 'text-halo-width', 1.2);
@@ -125,19 +156,41 @@ export async function creerRadar({ app }) {
     map.addSource('stations', { type: 'geojson', data: vide });
     map.addLayer({ id: 'rayon', type: 'line', source: 'rayon', paint: { 'line-color': '#FFFFFF', 'line-opacity': 0.25, 'line-width': 2, 'line-dasharray': [3, 3] } });
     map.addLayer({ id: 'trajet', type: 'line', source: 'trajet', paint: { 'line-color': '#FFFFFF', 'line-opacity': 0.9, 'line-width': 4, 'line-dasharray': [2, 1.5] } });
+    const couleur = ['match', ['get', 'cat'], 'eco', COULEURS.eco, 'cher', COULEURS.cher, 'rupture', COULEURS.rupture, COULEURS.moyen];
+    // Chaque étiquette (« et|cat|texte ») est dessinée à la demande, la première fois qu'elle est affichée
+    map.on('styleimagemissing', e => {
+      const [pre, cat, ...t] = String(e.id).split('|');
+      if (pre !== 'et' || map.hasImage(e.id)) return;
+      const im = dessinerEtiquette(t.join('|'), cat);
+      map.addImage(e.id, im.image, im.options);
+    });
+    // Des ronds colorés (vue large)
     map.addLayer({
       id: 'stations', type: 'circle', source: 'stations', paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 3.5, 12, 7, 15, 10],
-        'circle-color': ['match', ['get', 'etat'], 'ok', '#FFCC00', 'vieux', '#9C8A3C', 'rupture', '#5A2A44', '#666666'],
-        'circle-stroke-color': ['match', ['get', 'etat'], 'rupture', '#FF3D9A', '#111111'],
-        'circle-stroke-width': 2
+        // Ronds bien visibles en vue large ; en vue rapprochée ils restent petits sous les étiquettes
+        // (utile quand deux étiquettes se chevauchent : la station masquée reste visible et touchable)
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 4.5, ZOOM_PRIX - 0.1, 8, ZOOM_PRIX, 5, 17, 6],
+        'circle-color': couleur,
+        'circle-stroke-color': ['match', ['get', 'cat'], 'rupture', '#FF3D9A', '#111111'],
+        'circle-stroke-width': 2,
+        'circle-opacity': ['get', 'op'], 'circle-stroke-opacity': ['get', 'op']
       }
     });
+    // Vue rapprochée : une étiquette avec le prix (ou « RUPTURE »)
+    map.addLayer({
+      id: 'stations-prix', type: 'symbol', source: 'stations', minzoom: ZOOM_PRIX,
+      layout: { 'icon-image': ['get', 'img'], 'icon-allow-overlap': false, 'symbol-sort-key': ['get', 'rang'] },
+      paint: { 'icon-opacity': ['get', 'op'] }
+    });
     map.on('click', 'stations', e => { const f = e.features && e.features[0]; if (f) app.ouvrirStation(f.properties.id); });
+    map.on('click', 'stations-prix', e => { const f = e.features && e.features[0]; if (f) app.ouvrirStation(f.properties.id); });
+    map.on('mouseenter', 'stations-prix', () => { map.getCanvas().style.cursor = 'pointer'; });
+    map.on('mouseleave', 'stations-prix', () => { map.getCanvas().style.cursor = ''; });
     map.on('mouseenter', 'stations', () => { map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', 'stations', () => { map.getCanvas().style.cursor = ''; });
-    pret = true;
-    maj();
+    // On attend la police condensée avant de dessiner les étiquettes (2 s maximum)
+    Promise.race([document.fonts.load("700 16px 'Barlow Condensed'"), new Promise(r => setTimeout(r, 2000))])
+      .catch(() => {}).then(() => { pret = true; maj(); });
   });
 
   // ---- Couche three.js ----
@@ -184,6 +237,9 @@ export async function creerRadar({ app }) {
     // Stations : état au moment rejoué
     let nok = 0, nko = 0;
     const feats = [], ruptures = [];
+    // Prix de référence du coin : médiane des prix frais (moins de 48 h) dans le rayon
+    const frais = S.stations.filter(s => s.p[c] && now - s.p[c][1] <= 48 * 60 && !s.aut && (!P.position || Math.hypot(...versKm(s.lng, s.lat)) <= Math.max(P.rayon, 10))).map(s => s.p[c][0]).sort((a, b) => a - b);
+    const med = frais.length ? frais[Math.floor(frais.length / 2)] : null;
     for (const s of S.stations) {
       const prixC = s.p[c], rupt = s.r && c in s.r;
       if (!prixC && !rupt) continue;
@@ -193,7 +249,16 @@ export async function creerRadar({ app }) {
       let etat = enRupture ? 'rupture' : (prixC && now - prixC[1] > 48 * 60 ? 'vieux' : 'ok');
       if (!dans && !enRupture) etat = etat === 'ok' ? 'ok' : etat;
       if (dans) { if (enRupture) nko++; else nok++; }
-      feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lng, s.lat] }, properties: { id: s.id, etat } });
+      let cat = 'moyen';
+      if (etat === 'rupture') cat = 'rupture';
+      else if (med !== null && prixC && prixC[0] <= med - 0.03) cat = 'eco';
+      else if (med !== null && prixC && prixC[0] >= med + 0.03) cat = 'cher';
+      const txt = prixC && etat !== 'rupture' ? prixC[0].toFixed(3).replace('.', ',') : '';
+      const op = etat === 'rupture' ? 1 : prixC ? opaciteAge(now - prixC[1]) : 0.35;
+      // Les moins chères et les plus récentes passent devant quand deux étiquettes se chevauchent
+      const rang = ({ eco: 0, moyen: 1, cher: 2, rupture: 1 }[cat]) + (op < 1 ? 3 : 0);
+      const img = 'et|' + cat + '|' + (cat === 'rupture' ? 'RUPTURE' : txt);
+      feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lng, s.lat] }, properties: { id: s.id, etat, cat, img, rang, op } });
       if (rupt) ruptures.push({ s, debut });
     }
     map.getSource('stations').setData({ type: 'FeatureCollection', features: feats });
